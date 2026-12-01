@@ -42,9 +42,11 @@ header.bar h1{font-size:20px;margin:0;flex:1;white-space:nowrap;overflow:hidden;
 .hint{font-size:13px;color:var(--mute);margin:8px 0 0}
 /* recorder */
 #rec{background:#000;padding:0}
-#cam{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
-#cam.fill{object-fit:cover}
-#cam.mirror{transform:scaleX(-1)}
+#cam{position:absolute;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none}
+#view{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+#view.fill{object-fit:cover}
+#view.mirror{transform:scaleX(-1)}
+#fmtBtn{width:auto;min-width:64px;border-radius:999px;font-size:14px;padding:0 12px;margin-left:6px}
 #grid{position:absolute;inset:0;pointer-events:none;background:
  linear-gradient(to right,transparent calc(33.33% - .5px),#fff5 calc(33.33% - .5px),#fff5 calc(33.33% + .5px),transparent calc(33.33% + .5px),transparent calc(66.66% - .5px),#fff5 calc(66.66% - .5px),#fff5 calc(66.66% + .5px),transparent calc(66.66% + .5px)),
  linear-gradient(to bottom,transparent calc(33.33% - .5px),#fff5 calc(33.33% - .5px),#fff5 calc(33.33% + .5px),transparent calc(33.33% + .5px),transparent calc(66.66% - .5px),#fff5 calc(66.66% - .5px),#fff5 calc(66.66% + .5px),transparent calc(66.66% + .5px))}
@@ -141,6 +143,7 @@ header.bar h1{font-size:20px;margin:0;flex:1;white-space:nowrap;overflow:hidden;
 <!-- ============ GRABADOR ============ -->
 <section id="rec" class="screen hidden">
   <video id="cam" playsinline muted autoplay></video>
+  <canvas id="view"></canvas>
   <div id="grid" class="hidden"></div>
   <div id="prompter">
     <div class="shade"></div>
@@ -160,6 +163,7 @@ header.bar h1{font-size:20px;margin:0;flex:1;white-space:nowrap;overflow:hidden;
       <button id="slower" aria-label="Más lento">−</button>
       <span id="speedVal">Velocidad 5</span>
       <button id="faster" aria-label="Más rápido">+</button>
+      <button id="fmtBtn" aria-label="Cambiar formato">9:16</button>
     </div>
     <div class="ctlrow">
       <button class="cbtn" id="recBack" aria-label="Salir"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
@@ -202,10 +206,12 @@ const LS = {
 };
 
 /* ---------- Ajustes ---------- */
-const DEF = {fontSize:38, speed:5, height:38, shade:55, guide:30, align:'center', margin:6, mirrorText:false,
-  countdown:3, autoScroll:true, res:'1080', fps:'30', fill:false, grid:false, noise:false, camFront:true, wpm:150};
+const DEF = {fontSize:38, fontSizeH:30, speed:5, height:38, heightH:50, marginH:20, shade:55, guide:30, align:'center', margin:6, mirrorText:false,
+  countdown:3, autoScroll:true, format:'v', res:'1080', fps:'30', fill:false, grid:false, noise:false, camFront:true, wpm:150};
 const S = Object.assign({}, DEF, LS.get('sp_settings', {}));
 const saveS = () => LS.set('sp_settings', S);
+// tamaño de letra y alto del texto se guardan aparte para vertical y horizontal
+const K = k => (S.format === 'h' && (k === 'fontSize' || k === 'height' || k === 'margin')) ? k + 'H' : k;
 
 /* ---------- Guiones ---------- */
 let scripts = LS.get('sp_scripts', null);
@@ -294,18 +300,18 @@ function buildPrompter(){
 }
 function applyLook(){
   const pr = $('#prompter'), box = $('#ptext');
-  pr.style.height = S.height + '%';
+  pr.style.height = S[K('height')] + '%';
   pr.querySelector('.shade').style.opacity = S.shade/100;
-  box.style.fontSize = S.fontSize + 'px';
+  box.style.fontSize = S[K('fontSize')] + 'px';
   box.style.lineHeight = '1.3';
   box.style.textAlign = S.align;
-  box.style.padding = `0 ${S.margin}%`;
+  box.style.padding = `0 ${S[K('margin')]}%`;
   box.style.transformOrigin = 'center';
   $('#guide').style.top = `calc(var(--safe-t) + ${S.guide}%)`;
   $('#fadeTop').style.height = `calc(var(--safe-t) + ${Math.max(0, S.guide - 12)}%)`;
-  $('#cam').classList.toggle('fill', S.fill);
+  $('#view').classList.toggle('fill', S.fill);
   $('#grid').classList.toggle('hidden', !S.grid);
-  $('#topInfo').style.top = `calc(${S.height}% + 8px)`;
+  $('#topInfo').style.top = `calc(${S[K('height')]}% + 8px)`;
   $('#speedVal').textContent = 'Velocidad ' + S.speed;
   computeMarks(); renderPos();
 }
@@ -318,10 +324,10 @@ function computeMarks(){
 }
 function renderPos(){
   P.pos = Math.max(0, Math.min(P.pos, P.maxPos || 0));
-  $('#ptext').style.transform = `translateY(${guideY() - P.pos - S.fontSize*0.65}px)` + (S.mirrorText ? ' scaleX(-1)' : '');
+  $('#ptext').style.transform = `translateY(${guideY() - P.pos - S[K('fontSize')]*0.65}px)` + (S.mirrorText ? ' scaleX(-1)' : '');
   $('#pausedTag').classList.toggle('hidden', P.playing || P.pos === 0 && !isRec);
 }
-const pxPerSec = () => S.speed * S.fontSize * 0.085;
+const pxPerSec = () => S.speed * S[K('fontSize')] * 0.085;
 function tick(t){
   if (P.playing){
     const dt = Math.min(0.1, (t - P.last)/1000);
@@ -352,8 +358,8 @@ $('#faster').onclick = () => changeSpeed(1);
   pr.addEventListener('pointercancel', () => { active = false; });
   // cambiar altura del recuadro
   const h = $('#resizeHandle'); let hy = 0, hh = 0;
-  h.addEventListener('pointerdown', e => { e.stopPropagation(); hy = e.clientY; hh = S.height; h.setPointerCapture(e.pointerId); h.dataset.on = 1; });
-  h.addEventListener('pointermove', e => { if (!h.dataset.on) return; S.height = Math.round(Math.max(20, Math.min(85, hh + (e.clientY - hy) / innerHeight * 100))); applyLook(); });
+  h.addEventListener('pointerdown', e => { e.stopPropagation(); hy = e.clientY; hh = S[K('height')]; h.setPointerCapture(e.pointerId); h.dataset.on = 1; });
+  h.addEventListener('pointermove', e => { if (!h.dataset.on) return; S[K('height')] = Math.round(Math.max(20, Math.min(85, hh + (e.clientY - hy) / innerHeight * 100))); applyLook(); });
   h.addEventListener('pointerup', () => { delete h.dataset.on; saveS(); });
 })();
 // teclado o control Bluetooth
@@ -368,26 +374,20 @@ document.addEventListener('keydown', e => {
 /* ---------- Cámara ---------- */
 let stream = null, wakeLock = null, audioCtx = null, analyser = null;
 const RES = {'720':[720,1280], '1080':[1080,1920], '2160':[2160,3840]};
+// Tamaño final del video según formato elegido (9:16 vertical o 16:9 horizontal)
+function outSize(){ const [a,b] = RES[S.res]; return S.format === 'h' ? [b,a] : [a,b]; }
+async function lockOrientation(){
+  try{ await screen.orientation.lock(S.format === 'h' ? 'landscape' : 'portrait'); }catch(e){}
+}
 async function startCamera(){
   stopCamera();
   $('#camErr').classList.add('hidden');
   const [shortSide, longSide] = RES[S.res];
-  const portrait = innerHeight >= innerWidth;
   const audio = {echoCancellation:false, noiseSuppression:S.noise, autoGainControl:false, channelCount:1};
+  // Pedido estándar (ancho mayor que alto): Chrome gira la imagen según cómo sostengas el celular
   const make = (w,h) => ({audio, video:{facingMode: S.camFront ? 'user' : 'environment', width:{ideal:w}, height:{ideal:h}, frameRate:{ideal:+S.fps}}});
   try{
-    let a = portrait ? [shortSide,longSide] : [longSide,shortSide];
-    stream = await navigator.mediaDevices.getUserMedia(make(a[0], a[1]));
-    let st = stream.getVideoTracks()[0].getSettings();
-    if (Math.max(st.width||0, st.height||0) < longSide * 0.9){
-      // algunos celulares interpretan al revés: probamos la otra orientación y nos quedamos con la mejor
-      const s2 = await navigator.mediaDevices.getUserMedia(make(a[1], a[0])).catch(()=>null);
-      if (s2){
-        const st2 = s2.getVideoTracks()[0].getSettings();
-        if ((st2.width||0)*(st2.height||0) > (st.width||0)*(st.height||0)){ stream.getTracks().forEach(t=>t.stop()); stream = s2; }
-        else s2.getTracks().forEach(t=>t.stop());
-      }
-    }
+    stream = await navigator.mediaDevices.getUserMedia(make(longSide, shortSide));
   }catch(err){
     stream = null;
     $('#camErr').innerHTML = `<div><h2>No se pudo abrir la cámara</h2><p class="meta">${esc(err.name === 'NotAllowedError' ? 'Diste “No permitir”. Toca el candado junto a la dirección web, permite Cámara y Micrófono, y vuelve a intentar.' : (location.protocol !== 'https:' && location.hostname !== 'localhost') ? 'La app debe abrirse desde una dirección https:// para poder usar la cámara.' : err.message || err.name)}</p><button class="primary" id="retryCam">Reintentar</button> <button class="ghost" id="errBack">Volver</button></div>`;
@@ -396,8 +396,41 @@ async function startCamera(){
     return;
   }
   const v = $('#cam'); v.srcObject = stream; v.play().catch(()=>{});
-  v.classList.toggle('mirror', S.camFront);
-  setupZoom(); setupMeter();
+  $('#view').classList.toggle('mirror', S.camFront);
+  setupCanvas(); setupZoom(); setupMeter();
+}
+/* Lienzo: lo que ves es exactamente lo que se graba */
+let drawGen = 0;
+function setupCanvas(){
+  const c = $('#view'); const [w,h] = outSize();
+  if (c.width !== w || c.height !== h){ c.width = w; c.height = h; }
+  $('#fmtBtn').textContent = S.format === 'h' ? '16:9' : '9:16';
+  const g = ++drawGen; const loop = () => drawFrame(g, loop); loop();
+}
+function drawFrame(g, loop){
+  const v = $('#cam'), c = $('#view');
+  if (g !== drawGen || !stream || $('#rec').classList.contains('hidden')) return;
+  const vw = v.videoWidth, vh = v.videoHeight;
+  if (vw && vh){
+    const ctx = c.getContext('2d', {alpha:false});
+    const cw = c.width, ch = c.height;
+    // recorte tipo "cover": llena el cuadro sin deformar, centrado
+    const scale = Math.max(cw / vw, ch / vh);
+    const sw = cw / scale, sh = ch / scale;
+    ctx.drawImage(v, (vw - sw)/2, (vh - sh)/2, sw, sh, 0, 0, cw, ch);
+  }
+  if (v.requestVideoFrameCallback && v.videoWidth) v.requestVideoFrameCallback(loop); else requestAnimationFrame(loop);
+}
+// Si giras el celular, la cámara se vuelve a abrir en la orientación correcta (solo si no estás grabando)
+let rotT;
+function checkRotation(){
+  clearTimeout(rotT);
+  rotT = setTimeout(() => {
+    if ($('#rec').classList.contains('hidden') || isRec || !stream) return;
+    const v = $('#cam'); if (!v.videoWidth) return;
+    const camLand = v.videoWidth > v.videoHeight, scrLand = innerWidth > innerHeight;
+    if (camLand !== scrLand) startCamera();
+  }, 700);
 }
 function stopCamera(){ if (stream){ stream.getTracks().forEach(t=>t.stop()); stream = null; } }
 function camInfo(){
@@ -435,7 +468,9 @@ function setupMeter(){
 async function openRecorder(){
   show('rec'); buildPrompter();
   try{ if (document.documentElement.requestFullscreen && !document.fullscreenElement) await document.documentElement.requestFullscreen({navigationUI:'hide'}); }catch(e){}
+  await lockOrientation();
   try{ wakeLock = await navigator.wakeLock?.request('screen'); }catch(e){}
+  await new Promise(r => setTimeout(r, 300));
   await startCamera();
   requestAnimationFrame(() => { computeMarks(); renderPos(); });
 }
@@ -443,11 +478,12 @@ async function leaveRecorder(){
   if (isRec){ if (!await dialog('¿Detener la grabación?', 'La toma se guardará antes de salir.', [['Seguir grabando',false],['Detener y salir',true,'primary']])) return; await stopRec(); }
   setPlaying(false); stopCamera();
   try{ wakeLock && wakeLock.release(); }catch(e){} wakeLock = null;
+  try{ screen.orientation.unlock(); }catch(e){}
   try{ if (document.fullscreenElement) document.exitFullscreen(); }catch(e){}
   renderHome(); show('home');
 }
 $('#recBack').onclick = leaveRecorder;
-addEventListener('resize', () => { if (!$('#rec').classList.contains('hidden')) requestAnimationFrame(()=>{ computeMarks(); renderPos(); }); });
+addEventListener('resize', () => { if (!$('#rec').classList.contains('hidden')){ requestAnimationFrame(()=>{ computeMarks(); renderPos(); }); checkRotation(); } });
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'visible' && !$('#rec').classList.contains('hidden')){
     try{ wakeLock = await navigator.wakeLock?.request('screen'); }catch(e){}
@@ -456,12 +492,12 @@ document.addEventListener('visibilitychange', async () => {
 });
 
 /* ---------- Grabación ---------- */
-let rec = null, chunks = [], isRec = false, recStart = 0, recTimer = null, counting = false;
+let rec = null, recStream = null, chunks = [], isRec = false, recStart = 0, recTimer = null, counting = false;
 function pickMime(){
-  const c = ['video/mp4;codecs="avc1.640028,mp4a.40.2"','video/mp4;codecs=avc1,mp4a','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
+  const c = ['video/mp4;codecs="avc1.640028,mp4a.40.2"','video/mp4;codecs="avc1.4D0028,mp4a.40.2"','video/mp4;codecs="avc1.42E01E,mp4a.40.2"','video/mp4;codecs=avc1,mp4a','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm','video/mp4'];
   return c.find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
 }
-function bitrate(){ const st = stream.getVideoTracks()[0].getSettings(); const px = (st.width||1080)*(st.height||1920); const fps = st.frameRate || 30;
+function bitrate(){ const [w,h] = outSize(); const px = w*h; const fps = +S.fps || 30;
   return Math.round(Math.min(40e6, Math.max(6e6, px * fps * 0.2))); }
 async function toggleRec(){ if (counting) return; if (isRec) stopRec(); else startRec(); }
 $('#recBtn').onclick = toggleRec;
@@ -473,8 +509,11 @@ async function startRec(){
     cd.classList.add('hidden'); counting = false;
   }
   const mime = pickMime();
-  try{ rec = new MediaRecorder(stream, {mimeType: mime || undefined, videoBitsPerSecond: bitrate(), audioBitsPerSecond: 192000}); }
-  catch(e){ try{ rec = new MediaRecorder(stream); }catch(e2){ toast('Este navegador no puede grabar video. Usa Chrome.'); return; } }
+  // Se graba el lienzo (formato exacto) + el audio del micrófono
+  const vtrack = $('#view').captureStream(+S.fps || 30).getVideoTracks()[0];
+  recStream = new MediaStream([vtrack, ...stream.getAudioTracks()]);
+  try{ rec = new MediaRecorder(recStream, {mimeType: mime || undefined, videoBitsPerSecond: bitrate(), audioBitsPerSecond: 192000}); }
+  catch(e){ try{ rec = new MediaRecorder(recStream); }catch(e2){ toast('Este navegador no puede grabar video. Usa Chrome.'); return; } }
   chunks = [];
   rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
   rec.start(1000);
@@ -489,9 +528,10 @@ function stopRec(){
       const dur = (Date.now() - recStart)/1000;
       const type = (rec.mimeType || chunks[0]?.type || 'video/webm').split(';')[0];
       const blob = new Blob(chunks, {type}); chunks = [];
+      try{ recStream.getVideoTracks().forEach(t=>t.stop()); }catch(e){}
       isRec = false; clearInterval(recTimer); $('#recBtn').classList.remove('on'); $('#recPill').classList.add('hidden'); setPlaying(false);
       const n = (await countTakes(cur.id)) + 1;
-      const take = {id: Date.now()+'', scriptId: cur.id, name: `${(cur.title||'Video').slice(0,60)} - Toma ${n}`, date: Date.now(), dur, type, size: blob.size, blob};
+      const take = {id: Date.now()+'', scriptId: cur.id, name: `${(cur.title||'Video').slice(0,60)} - Toma ${n}`, date: Date.now(), dur, type, size: blob.size, blob, fmt: S.format === 'h' ? '16:9' : '9:16'};
       try{ await dbPut(take); toast(`Toma ${n} guardada (${fmtDur(dur)})`); }
       catch(e){ toast('No se pudo guardar en la app; se descargará directo'); downloadTake(take); }
       res();
@@ -531,7 +571,7 @@ async function openTakes(){
   const total = all.reduce((s,t)=>s+t.size,0);
   list.innerHTML = `<p class="meta">${all.length} tomas · ${(total/1048576).toFixed(0)} MB usados. Guarda en el celular las que te sirvan y borra las demás para liberar espacio.</p>` +
     all.map(t => `<div class="card take" data-id="${esc(t.id)}"><h3>${esc(t.name)}</h3>
-    <div class="meta">${new Date(t.date).toLocaleString('es-PE')} · ${fmtDur(t.dur)} · ${(t.size/1048576).toFixed(1)} MB · ${ext(t.type).toUpperCase()}</div>
+    <div class="meta">${new Date(t.date).toLocaleString('es-PE')} · ${fmtDur(t.dur)} · ${(t.size/1048576).toFixed(1)} MB · ${ext(t.type).toUpperCase()}${t.fmt ? ' · ' + t.fmt : ''}</div>
     <button class="ghost" data-act="view" style="margin-top:10px">▶ Ver</button>
     <div class="row" style="margin-top:10px"><button class="primary" data-act="save">Guardar</button><button class="ghost" data-act="share">Compartir</button><span class="grow"></span><button class="ghost" data-act="del" style="color:var(--rec)">Borrar</button></div></div>`).join('');
   list.onclick = async e => {
@@ -552,13 +592,14 @@ const SETS = [
   ['height','Alto del recuadro de texto','range',20,85,1,'%','También puedes arrastrar la barrita blanca de abajo del texto.'],
   ['guide','Altura de la línea de lectura (flechas)','range',10,70,1,'%','Ponla cerca de la cámara para que tus ojos no se noten moviéndose.'],
   ['shade','Oscuridad del fondo del texto','range',0,90,5,'%'],
-  ['margin','Márgenes laterales','range',0,25,1,'%'],
+  ['margin','Márgenes laterales','range',0,35,1,'%','Más margen = líneas más cortas, y tus ojos se mueven menos al leer.'],
   ['align','Alineación','select',[['center','Centrado'],['left','Izquierda']]],
   ['mirrorText','Texto en espejo','check',null,'Solo si usas un teleprompter con vidrio/espejo.'],
   ['h','Grabación'],
   ['countdown','Cuenta regresiva','select',[[0,'Sin cuenta'],[3,'3 segundos'],[5,'5 segundos'],[10,'10 segundos']]],
   ['autoScroll','El texto empieza a moverse al grabar','check'],
-  ['res','Calidad de video','select',[['720','HD 720p'],['1080','Full HD 1080p'],['2160','4K (si tu celular puede)']]],
+  ['format','Formato del video','select',[['v','Vertical 9:16 (TikTok, Shorts, Reels)'],['h','Horizontal 16:9 (YouTube)']]],
+  ['res','Calidad de video','select',[['720','HD 720p'],['1080','Full HD 1080p (recomendado)'],['2160','4K (puede ir lento)']]],
   ['fps','Cuadros por segundo','select',[['30','30 fps'],['60','60 fps']]],
   ['noise','Reducir ruido del micrófono','check',null,'Actívalo si grabas con ruido de calle. Apagado suena más natural.'],
   ['h','Pantalla'],
@@ -573,7 +614,8 @@ function openSettings(inRec){
   let h = `<h2>Ajustes</h2>`;
   if (inRec) h += `<p class="meta" style="margin:0 0 6px">Cámara actual: ${esc(camInfo())}</p><div class="row" style="margin-bottom:6px"><button class="ghost grow" id="flipCam">Cambiar cámara (frontal/trasera)</button></div>`;
   for (const s of SETS){
-    const [k, label, type, a, b, c, unit, help] = s;
+    const [k0, label0, type, a, b, c, unit, help] = s; const k = k0 === 'h' ? 'h' : K(k0);
+    const label = (k0 === 'fontSize' || k0 === 'height' || k0 === 'margin') ? `${label0} (${S.format === 'h' ? 'horizontal' : 'vertical'})` : label0;
     if (k === 'h'){ h += `<h3 style="margin:18px 0 0;font-size:14px;color:var(--mute)">${label}</h3>`; continue; }
     if (type === 'range') h += `<div class="set"><label for="s_${k}">${label}</label><output id="o_${k}">${S[k]}${unit}</output><input type="range" id="s_${k}" min="${a}" max="${b}" step="${c}" value="${S[k]}">${help?`<small>${help}</small>`:''}</div>`;
     if (type === 'select') h += `<div class="set"><label for="s_${k}">${label}</label><select id="s_${k}">${a.map(([v,t])=>`<option value="${v}" ${String(S[k])===String(v)?'selected':''}>${t}</option>`).join('')}</select></div>`;
@@ -582,7 +624,7 @@ function openSettings(inRec){
   h += `<div class="row end" style="margin-top:16px"><button class="ghost" id="setReset">Restablecer</button><button class="primary" id="setClose">Listo</button></div>`;
   box.innerHTML = h; needCam = false;
   for (const s of SETS){
-    const [k, , type, , , , unit] = s; if (k === 'h') continue;
+    const [k0, , type, , , , unit] = s; if (k0 === 'h') continue; const k = K(k0);
     const el = $('#s_' + k);
     el.oninput = el.onchange = () => {
       const v = type === 'check' ? el.checked : type === 'range' ? +el.value : (k === 'countdown' ? +el.value : el.value);
@@ -590,6 +632,8 @@ function openSettings(inRec){
       if (type === 'range') $('#o_' + k).textContent = v + unit;
       if (['res','fps','noise'].includes(k)) needCam = true;
       if (k === 'showZoom' && stream) setupZoom();
+      if ((k === 'format' || k === 'res') && stream){ setupCanvas(); lockOrientation(); }
+      if (k === 'format'){ applyLook(); const nc = needCam; openSettings(!$('#rec').classList.contains('hidden')); needCam = nc; return; }
       if (!$('#rec').classList.contains('hidden')) applyLook();
     };
   }
@@ -607,6 +651,11 @@ async function closeSettings(restart){
 }
 $('#settingsSheet').addEventListener('click', e => { if (e.target.id === 'settingsSheet') closeSettings(needCam); });
 $('#recMenu').onclick = () => openSettings(true);
+$('#fmtBtn').onclick = async () => {
+  if (isRec){ toast('Detén la grabación para cambiar el formato'); return; }
+  S.format = S.format === 'h' ? 'v' : 'h'; saveS(); setupCanvas(); applyLook(); await lockOrientation();
+  toast(S.format === 'h' ? 'Horizontal 16:9 (YouTube). Gira el celular.' : 'Vertical 9:16 (TikTok / Shorts)');
+};
 
 /* ---------- Inicio ---------- */
 renderHome();
