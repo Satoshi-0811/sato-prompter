@@ -214,8 +214,10 @@ const LS = {
 
 /* ---------- Ajustes ---------- */
 const DEF = {fontSize:38, fontSizeH:30, speed:5, height:38, heightH:50, marginH:20, shade:55, guide:30, align:'center', margin:6, mirrorText:false,
-  countdown:3, autoScroll:true, format:'v', beauty:true, bSmooth:45, bLight:35, bWarm:8, bSat:8, res:'1080', fps:'30', fill:false, grid:false, noise:false, camFront:true, wpm:150};
+  countdown:3, autoScroll:true, format:'v', beauty:true, bSmooth:60, bLight:40, bWarm:8, bSat:8, bWhite:35, res:'1080', fps:'30', fill:false, grid:false, noise:false, camFront:true, wpm:150};
 const S = Object.assign({}, DEF, LS.get('sp_settings', {}));
+// actualización del filtro: si venía de la versión anterior, toma los nuevos valores de belleza
+if (S.bWhite === undefined || !LS.get('sp_settings', {}).hasOwnProperty('bWhite')){ S.bSmooth = DEF.bSmooth; S.bLight = DEF.bLight; S.bWhite = DEF.bWhite; }
 const saveS = () => LS.set('sp_settings', S);
 // tamaño de letra y alto del texto se guardan aparte para vertical y horizontal
 const K = k => (S.format === 'h' && (k === 'fontSize' || k === 'height' || k === 'margin')) ? k + 'H' : k;
@@ -434,16 +436,16 @@ function drawFrame(g, loop){
 const VS = 'attribute vec2 p;varying vec2 v;void main(){v=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}';
 const FS = `precision highp float;
 varying vec2 v; uniform sampler2D t; uniform vec2 px, off, sc;
-uniform float smoothAmt, light, warm, sat, rad;
+uniform float smoothAmt, light, warm, sat, rad, whiten;
 float luma(vec3 c){return dot(c,vec3(.299,.587,.114));}
 void main(){
   vec2 uv = off + v*sc;
   vec3 c = texture2D(t, uv).rgb;
+  // piel: rango de tonos de piel en YCbCr (suave), para no tocar ojos, cejas, pelo ni fondo
+  float cb = .5 - .168736*c.r - .331264*c.g + .5*c.b;
+  float cr = .5 + .5*c.r - .418688*c.g - .081312*c.b;
+  float skin = smoothstep(.50,.54,cr)*(1.-smoothstep(.66,.70,cr))*smoothstep(.34,.38,cb)*(1.-smoothstep(.52,.56,cb));
   if (smoothAmt > 0.001){
-    // piel: rango de tonos de piel en YCbCr (suave), para no difuminar ojos, cejas ni pelo
-    float cb = .5 - .168736*c.r - .331264*c.g + .5*c.b;
-    float cr = .5 + .5*c.r - .418688*c.g - .081312*c.b;
-    float skin = smoothstep(.50,.54,cr)*(1.-smoothstep(.66,.70,cr))*smoothstep(.34,.38,cb)*(1.-smoothstep(.52,.56,cb));
     vec3 sum = c; float ws = 1.;
     for (int i = 0; i < 16; i++){
       float a = float(i)*0.3926991; float r = (mod(float(i),2.)<.5) ? rad : rad*.55;
@@ -455,6 +457,13 @@ void main(){
     c = mix(c, sm, min(1., smoothAmt*1.25)*mix(.12, 1., skin));
     // matificar: baja un poco los brillos de grasa en la piel (nariz, frente)
     float Lh = luma(c); c = mix(c, c*.9 + .04, skin*smoothstep(.70,.92,Lh)*smoothAmt);
+  }
+  // aclarar piel: solo en la piel, sube la luz y baja manchas rojizas, sin quemar
+  if (whiten > 0.001){
+    float Ls = luma(c);
+    vec3 cl = c + (1. - c)*.22;               // más clara
+    cl = mix(vec3(luma(cl)), cl, .88);         // un poco menos rojiza/amarilla = más limpia
+    c = mix(c, cl, whiten*skin*(1. - smoothstep(.80,.95,Ls)));
   }
   // iluminación: levanta sombras y medios tonos sin quemar las luces
   float L = luma(c);
@@ -479,7 +488,7 @@ function initGL(c){
     const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    const u = {}; for (const n of ['px','off','sc','smoothAmt','light','warm','sat','rad']) u[n] = gl.getUniformLocation(pr, n);
+    const u = {}; for (const n of ['px','off','sc','smoothAmt','light','warm','sat','rad','whiten']) u[n] = gl.getUniformLocation(pr, n);
     return {gl, u};
   }catch(e){ console.warn('WebGL no disponible', e); return null; }
 }
@@ -500,6 +509,7 @@ function render(src, c){
     gl.uniform1f(u.light, on ? S.bLight/100 : 0);
     gl.uniform1f(u.warm, on ? S.bWarm/50 : 0);
     gl.uniform1f(u.sat, on ? S.bSat/100 : 0);
+    gl.uniform1f(u.whiten, on ? S.bWhite/100 : 0);
     gl.uniform1f(u.rad, Math.max(5, Math.min(vw, vh) / 1080 * 14));
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   } else {
@@ -685,6 +695,7 @@ const SETS = [
   ['h','Belleza'],
   ['beauty','Mejorar apariencia','check',null,'Se ve en vivo y queda grabado en el video. Botón rápido: ✨ en la pantalla de grabar.'],
   ['bSmooth','Suavizar piel','range',0,100,5,'%'],
+  ['bWhite','Aclarar piel (más limpia)','range',0,100,5,'%','Solo actúa sobre la piel. Recomendado: 25–45%.'],
   ['bLight','Iluminación de la cara','range',0,100,5,'%'],
   ['bWarm','Tono (frío ← → cálido)','range',-50,50,2,''],
   ['bSat','Color','range',-30,50,2,'%'],
