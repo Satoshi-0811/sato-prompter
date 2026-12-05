@@ -214,7 +214,7 @@ const LS = {
 
 /* ---------- Ajustes ---------- */
 const DEF = {fontSize:38, fontSizeH:30, speed:5, height:38, heightH:50, marginH:20, shade:55, guide:30, align:'center', margin:6, mirrorText:false,
-  countdown:3, autoScroll:true, format:'v', beauty:true, bSmooth:60, bLight:40, bWarm:6, bSat:8, bWhite:35, bVer:2, res:'1080', fps:'30', fill:false, grid:false, noise:false, camFront:true, wpm:150};
+  countdown:3, autoScroll:true, format:'v', beauty:true, beautyPost:false, bSmooth:60, bLight:40, bWarm:6, bSat:8, bWhite:35, bVer:2, res:'1080', fps:'30', fill:false, grid:false, noise:false, camFront:true, wpm:150};
 const S = Object.assign({}, DEF, LS.get('sp_settings', {}));
 // actualización del filtro: si venía de la versión anterior, toma los nuevos valores de belleza
 if ((LS.get('sp_settings', {}).bVer || 0) < 2){ S.bSmooth = DEF.bSmooth; S.bLight = DEF.bLight; S.bWhite = DEF.bWhite; S.bWarm = DEF.bWarm; S.bSat = DEF.bSat; S.bVer = 2; try{ localStorage.setItem('sp_settings', JSON.stringify(S)); }catch(e){} }
@@ -621,7 +621,7 @@ async function startRec(){
   // Se graba el lienzo (formato exacto) + el audio del micrófono
   // Sin filtro y con la cámara ya en el tamaño exacto: se graba directo de la cámara (máxima calidad y fluidez)
   const cs = stream.getVideoTracks()[0].getSettings(); const [ow, oh] = outSize();
-  const direct = !S.beauty && cs.width === ow && cs.height === oh;
+  const direct = (!S.beauty || S.beautyPost) && cs.width === ow && cs.height === oh;
   canvasTrack = direct ? null : $('#view').captureStream(+S.fps || 30).getVideoTracks()[0];
   recStream = new MediaStream([direct ? stream.getVideoTracks()[0] : canvasTrack, ...stream.getAudioTracks()]);
   try{ rec = new MediaRecorder(recStream, {mimeType: mime || undefined, videoBitsPerSecond: bitrate(), audioBitsPerSecond: 192000}); }
@@ -709,6 +709,7 @@ const SETS = [
   ['mirrorText','Texto en espejo','check',null,'Solo si usas un teleprompter con vidrio/espejo.'],
   ['h','Belleza'],
   ['beauty','Mejorar apariencia','check',null,'Se ve en vivo y queda grabado en el video. Botón rápido: ✨ en la pantalla de grabar.'],
+  ['beautyPost','Filtro solo en pantalla (se aplica en la edición)','check',null,'El video se graba sin filtro, directo de la cámara: sale más fluido (más cuadros por segundo). El filtro se lo pone Claude al editar.'],
   ['bSmooth','Suavizar piel','range',0,100,5,'%'],
   ['bWhite','Aclarar piel (más limpia)','range',0,100,5,'%','Solo actúa sobre la piel. Recomendado: 25–45%.'],
   ['bLight','Iluminación de la cara','range',0,100,5,'%','Recomendado: 30–50%. Muy alto quita contraste.'],
