@@ -403,9 +403,10 @@ async function startCamera(){
   const [shortSide, longSide] = RES[S.res];
   const audio = {echoCancellation:false, noiseSuppression:S.noise, autoGainControl:false, channelCount:1};
   // Pedido estándar (ancho mayor que alto): Chrome gira la imagen según cómo sostengas el celular
-  const make = (w,h) => ({audio, video:{facingMode: S.camFront ? 'user' : 'environment', width:{ideal:w}, height:{ideal:h}, frameRate:{ideal:+S.fps}}});
+  const make = (w,h,minFps) => ({audio, video:{facingMode: S.camFront ? 'user' : 'environment', width:{ideal:w}, height:{ideal:h}, frameRate: minFps ? {ideal:+S.fps, min:minFps} : {ideal:+S.fps}}});
   try{
-    stream = await navigator.mediaDevices.getUserMedia(make(longSide, shortSide));
+    // pide al menos 24 cuadros por segundo para que el video sea fluido (si la cámara no puede, usa lo que dé)
+    stream = await navigator.mediaDevices.getUserMedia(make(longSide, shortSide, 24)).catch(() => navigator.mediaDevices.getUserMedia(make(longSide, shortSide)));
   }catch(err){
     stream = null;
     $('#camErr').innerHTML = `<div><h2>No se pudo abrir la cámara</h2><p class="meta">${esc(err.name === 'NotAllowedError' ? 'Diste “No permitir”. Toca el candado junto a la dirección web, permite Cámara y Micrófono, y vuelve a intentar.' : (location.protocol !== 'https:' && location.hostname !== 'localhost') ? 'La app debe abrirse desde una dirección https:// para poder usar la cámara.' : err.message || err.name)}</p><button class="primary" id="retryCam">Reintentar</button> <button class="ghost" id="errBack">Volver</button></div>`;
@@ -419,6 +420,8 @@ async function startCamera(){
 }
 /* Lienzo: lo que ves es exactamente lo que se graba */
 let drawGen = 0;
+let fpsN = 0, fpsT = performance.now(), fpsReal = 0;
+function fpsTick(){ fpsN++; const t = performance.now(); if (t - fpsT >= 2000){ fpsReal = fpsN * 1000 / (t - fpsT); fpsN = 0; fpsT = t; } }
 function setupCanvas(){
   const c = $('#view'); const [w,h] = outSize();
   if (c.width !== w || c.height !== h){ c.width = w; c.height = h; }
@@ -429,7 +432,7 @@ function setupCanvas(){
 function drawFrame(g, loop){
   const v = $('#cam'), c = $('#view');
   if (g !== drawGen || !stream || $('#rec').classList.contains('hidden')) return;
-  if (v.videoWidth && v.videoHeight) render(v, c);
+  if (v.videoWidth && v.videoHeight){ render(v, c); fpsTick(); }
   if (v.requestVideoFrameCallback && v.videoWidth) v.requestVideoFrameCallback(loop); else requestAnimationFrame(loop);
 }
 /* ---------- Dibujo con filtro de belleza (WebGL) ---------- */
@@ -445,10 +448,10 @@ void main(){
   float cb = .5 - .168736*c.r - .331264*c.g + .5*c.b;
   float cr = .5 + .5*c.r - .418688*c.g - .081312*c.b;
   float skin = smoothstep(.50,.54,cr)*(1.-smoothstep(.66,.70,cr))*smoothstep(.34,.38,cb)*(1.-smoothstep(.52,.56,cb));
-  if (smoothAmt > 0.001){
+  if (smoothAmt > 0.001 && skin > 0.02){
     vec3 sum = c; float ws = 1.;
-    for (int i = 0; i < 16; i++){
-      float a = float(i)*0.3926991; float r = (mod(float(i),2.)<.5) ? rad : rad*.55;
+    for (int i = 0; i < 10; i++){
+      float a = float(i)*0.6283185; float r = (mod(float(i),2.)<.5) ? rad : rad*.55;
       vec3 s = texture2D(t, uv + vec2(cos(a),sin(a))*px*r).rgb;
       vec3 d = s - c; float w = exp(-dot(d,d)*38.);
       sum += s*w; ws += w;
@@ -542,7 +545,7 @@ function stopCamera(){ if (stream){ stream.getTracks().forEach(t=>t.stop()); str
 function camInfo(){
   if (!stream) return 'Cámara no iniciada';
   const st = stream.getVideoTracks()[0].getSettings();
-  return `${st.width}×${st.height} · ${Math.round(st.frameRate||0)} fps`;
+  return `${st.width}×${st.height} · cuadros reales: ${fpsReal ? Math.round(fpsReal) : '…'} por segundo${fpsReal && fpsReal < 24 ? ' (poca luz: con más luz el video sale más fluido)' : ''}`;
 }
 function setupZoom(){
   const tr = stream.getVideoTracks()[0]; const cap = tr.getCapabilities ? tr.getCapabilities() : {};
@@ -598,7 +601,7 @@ document.addEventListener('visibilitychange', async () => {
 });
 
 /* ---------- Grabación ---------- */
-let rec = null, recStream = null, chunks = [], isRec = false, recStart = 0, recTimer = null, counting = false;
+let rec = null, recStream = null, canvasTrack = null, chunks = [], isRec = false, recStart = 0, recTimer = null, counting = false;
 function pickMime(){
   const c = ['video/mp4;codecs="avc1.640028,mp4a.40.2"','video/mp4;codecs="avc1.4D0028,mp4a.40.2"','video/mp4;codecs="avc1.42E01E,mp4a.40.2"','video/mp4;codecs=avc1,mp4a','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm','video/mp4'];
   return c.find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
@@ -616,8 +619,11 @@ async function startRec(){
   }
   const mime = pickMime();
   // Se graba el lienzo (formato exacto) + el audio del micrófono
-  const vtrack = $('#view').captureStream(+S.fps || 30).getVideoTracks()[0];
-  recStream = new MediaStream([vtrack, ...stream.getAudioTracks()]);
+  // Sin filtro y con la cámara ya en el tamaño exacto: se graba directo de la cámara (máxima calidad y fluidez)
+  const cs = stream.getVideoTracks()[0].getSettings(); const [ow, oh] = outSize();
+  const direct = !S.beauty && cs.width === ow && cs.height === oh;
+  canvasTrack = direct ? null : $('#view').captureStream(+S.fps || 30).getVideoTracks()[0];
+  recStream = new MediaStream([direct ? stream.getVideoTracks()[0] : canvasTrack, ...stream.getAudioTracks()]);
   try{ rec = new MediaRecorder(recStream, {mimeType: mime || undefined, videoBitsPerSecond: bitrate(), audioBitsPerSecond: 192000}); }
   catch(e){ try{ rec = new MediaRecorder(recStream); }catch(e2){ toast('Este navegador no puede grabar video. Usa Chrome.'); return; } }
   chunks = [];
@@ -634,7 +640,7 @@ function stopRec(){
       const dur = (Date.now() - recStart)/1000;
       const type = (rec.mimeType || chunks[0]?.type || 'video/webm').split(';')[0];
       const blob = new Blob(chunks, {type}); chunks = [];
-      try{ recStream.getVideoTracks().forEach(t=>t.stop()); }catch(e){}
+      try{ canvasTrack && canvasTrack.stop(); canvasTrack = null; }catch(e){}
       isRec = false; clearInterval(recTimer); $('#recBtn').classList.remove('on'); $('#recPill').classList.add('hidden'); setPlaying(false);
       const n = (await countTakes(cur.id)) + 1;
       const take = {id: Date.now()+'', scriptId: cur.id, name: `${(cur.title||'Video').slice(0,60)} - Toma ${n}`, date: Date.now(), dur, type, size: blob.size, blob, fmt: S.format === 'h' ? '16:9' : '9:16'};
